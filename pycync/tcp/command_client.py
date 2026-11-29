@@ -31,7 +31,7 @@ class CommandClient:
     def __init__(
         self,
         user: User,
-        use_bluetooth: bool = True,
+        use_bluetooth: bool = False,
         ble_device_callback: Callable[[str], Any] | None = None
     ):
         self._user = user

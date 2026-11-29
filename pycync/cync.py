@@ -19,7 +19,7 @@ class Cync:
     def __init__(
         self,
         auth: Auth,
-        use_bluetooth: bool = True,
+        use_bluetooth: bool = False,
         ble_device_callback: Callable[[str], Any] | None = None
     ):
         """
@@ -41,7 +41,7 @@ class Cync:
         auth: Auth,
         ssl_context: ssl.SSLContext = None,
         ssl_context_no_verify: ssl.SSLContext = None,
-        use_bluetooth: bool = True,
+        use_bluetooth: bool = False,
         ble_device_callback: Callable[[str], Any] | None = None
     ):
         cync_api = Cync(auth, use_bluetooth=use_bluetooth, ble_device_callback=ble_device_callback)
