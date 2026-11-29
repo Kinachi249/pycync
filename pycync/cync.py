@@ -5,7 +5,7 @@ Each instance of this class corresponds to one user, and all devices/homes assoc
 
 import asyncio
 import ssl
-from typing import Callable
+from typing import Any, Callable
 
 from .auth import Auth
 from .devices import create_device, CyncDevice, device_storage
@@ -16,7 +16,12 @@ from pycync.tcp.command_client import CommandClient
 
 
 class Cync:
-    def __init__(self, auth: Auth, use_bluetooth: bool = True):
+    def __init__(
+        self,
+        auth: Auth,
+        use_bluetooth: bool = True,
+        ble_device_callback: Callable[[str], Any] | None = None
+    ):
         """
         Initialize a Cync object.
         The static create function should be used to create a new Cync object.
@@ -24,7 +29,11 @@ class Cync:
         if not auth.user:
             raise MissingAuthError("No logged in user exists on auth object.")
         self._auth = auth
-        self._command_client = CommandClient(auth.user, use_bluetooth=use_bluetooth)
+        self._command_client = CommandClient(
+            auth.user,
+            use_bluetooth=use_bluetooth,
+            ble_device_callback=ble_device_callback
+        )
 
     @classmethod
     async def create(
@@ -32,9 +41,10 @@ class Cync:
         auth: Auth,
         ssl_context: ssl.SSLContext = None,
         ssl_context_no_verify: ssl.SSLContext = None,
-        use_bluetooth: bool = True
+        use_bluetooth: bool = True,
+        ble_device_callback: Callable[[str], Any] | None = None
     ):
-        cync_api = Cync(auth, use_bluetooth=use_bluetooth)
+        cync_api = Cync(auth, use_bluetooth=use_bluetooth, ble_device_callback=ble_device_callback)
 
         await cync_api.refresh_home_info()
         await cync_api._command_client.start_bluetooth(ssl_context, ssl_context_no_verify)

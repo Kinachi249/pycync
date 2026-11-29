@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Callable, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 
 import telinkbt
 
@@ -33,10 +33,12 @@ class BluetoothManager:
     def __init__(
         self,
         update_callback: Callable | None = None,
-        reconnect_cooldown: float = DEFAULT_RECONNECT_COOLDOWN_SECONDS
+        reconnect_cooldown: float = DEFAULT_RECONNECT_COOLDOWN_SECONDS,
+        ble_device_callback: Callable[[str], Any] | None = None
     ):
         self._update_callback = update_callback
         self._reconnect_cooldown = reconnect_cooldown
+        self._ble_device_callback = ble_device_callback
         self._mesh_links: dict[int, telinkbt.telinkbt] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._unavailable_until: dict[int, float] = {}
@@ -89,6 +91,16 @@ class BluetoothManager:
             return False
 
         for mac in macs:
+            ble_device = None
+            if self._ble_device_callback is not None:
+                ble_device = self._ble_device_callback(mac)
+                if ble_device is None:
+                    self._LOGGER.debug(
+                        "Skipping %s for home %s: not found via ble_device_callback.",
+                        mac,
+                        home.home_id,
+                    )
+                    continue
             try:
                 link = telinkbt.telinkbt(
                     TELINK_VENDOR_ID,
@@ -96,7 +108,8 @@ class BluetoothManager:
                     home.mesh_address,
                     home.mesh_password,
                     mesh=home,
-                    callback=self._on_notification
+                    callback=self._on_notification,
+                    ble_device=ble_device
                 )
                 await link.connect()
                 self._mesh_links[home.home_id] = link

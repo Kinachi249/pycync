@@ -6,7 +6,7 @@ This client listens for device state changes and updates them accordingly, and a
 from __future__ import annotations
 
 import ssl
-from typing import TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 
 import asyncio
 import logging
@@ -28,7 +28,12 @@ if TYPE_CHECKING:
 class CommandClient:
     _LOGGER = logging.getLogger(__name__)
 
-    def __init__(self, user: User, use_bluetooth: bool = True):
+    def __init__(
+        self,
+        user: User,
+        use_bluetooth: bool = True,
+        ble_device_callback: Callable[[str], Any] | None = None
+    ):
         self._user = user
         self._use_bluetooth = use_bluetooth
 
@@ -36,7 +41,10 @@ class CommandClient:
         self._tcp_manager: TcpManager | None = None
         self._ssl_context: ssl.SSLContext | None = None
         self._ssl_context_no_verify: ssl.SSLContext | None = None
-        self._bluetooth_manager = BluetoothManager(self._send_update_to_listener)
+        self._bluetooth_manager = BluetoothManager(
+            self._send_update_to_listener,
+            ble_device_callback=ble_device_callback
+        )
 
     def start_connection(self, ssl_context: ssl.SSLContext = None, ssl_context_no_verify: ssl.SSLContext = None):
         self._ssl_context = ssl_context
