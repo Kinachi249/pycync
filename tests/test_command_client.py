@@ -63,3 +63,20 @@ async def test_status_reply_is_forwarded_to_listener(client, homes):
     await client.on_message_received(_status_reply([home_1_device_1]))
 
     assert received == [{home_1_device_1.unique_id: home_1_device_1}]
+
+
+@pytest.mark.asyncio
+async def test_device_reported_offline_in_page_stays_offline(client, homes):
+    home_1_device_1, _, _ = homes
+    # The hub lists this light in the page but reports it offline; the parser
+    # has already applied that flag.
+    home_1_device_1.is_online = False
+    received = []
+    device_storage.set_user_device_callback(COMMAND_CLIENT_USER_ID, received.append)
+
+    await client.on_message_received(_status_reply([home_1_device_1]))
+
+    # Its ID appears in the page, so the old "online if present" rule flipped it
+    # back online. Trusting the per-device flag keeps it offline for the listener.
+    assert home_1_device_1.is_online is False
+    assert received == [{home_1_device_1.unique_id: home_1_device_1}]
