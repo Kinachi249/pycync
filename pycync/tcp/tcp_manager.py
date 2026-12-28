@@ -192,6 +192,7 @@ class CyncTcpProtocol(asyncio.Protocol):
     def __init__(self, packet_queue: asyncio.Queue, user):
         self._transport = None
         self._packet_queue = packet_queue
+        self._receive_buffer = bytearray()
         self._user = user
 
     def connection_made(self, transport):
@@ -206,6 +207,9 @@ class CyncTcpProtocol(asyncio.Protocol):
             self._LOGGER.debug("Queue already shut down.")
 
     def data_received(self, data):
+        # A read can end partway through a packet header or body.
+        self._receive_buffer.extend(data)
+        data = self._receive_buffer
         while len(data) > 0:
             try:
                 if len(data) < 5:
@@ -217,7 +221,7 @@ class CyncTcpProtocol(asyncio.Protocol):
                         "Expected: {}, got: {}".format(packet_length + 5, len(data))
                     )
                     break
-                packet = data[:packet_length + 5]
+                packet = bytes(data[:packet_length + 5])
                 try:
                     parsed_packet = packet_parser.parse_packet(packet, self._user.user_id)
                     self._packet_queue.put_nowait(parsed_packet)
@@ -229,11 +233,12 @@ class CyncTcpProtocol(asyncio.Protocol):
                         "Skipping unrecognized packet: {}".format(str(ex))
                     )
                 finally:
-                    data = data[packet_length + 5:]
+                    del data[:packet_length + 5]
             except struct.error as ex:
                 self._LOGGER.error(
                     "Fatal packet structure error, resetting buffer: {}".format(str(ex))
                 )
+                data.clear()
                 break
 
     def _log_in(self):
