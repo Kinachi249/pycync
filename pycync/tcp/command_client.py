@@ -20,6 +20,7 @@ from pycync.devices import device_storage
 from pycync.user import User
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pycync.devices import CyncDevice
     from pycync.devices.groups import CyncHome
 
@@ -72,9 +73,8 @@ class CommandClient:
     async def set_power_state(self, controllable: CyncControllable, is_on: bool):
         """Set device(s) to either on or off."""
         associated_home = device_storage.get_home_by_id(self._user.user_id, controllable.parent_home_id)
-        hub_device = await self._fetch_hub_device(associated_home)
-
-        await self._tcp_manager.set_power_state(hub_device, controllable.mesh_reference_id, controllable.mesh_group_id, is_on)
+        await self._send_via_all_hubs(
+            associated_home, lambda hub: self._tcp_manager.set_power_state(hub, controllable.mesh_reference_id, controllable.mesh_group_id, is_on))
 
     async def set_brightness(self, controllable: CyncControllable, brightness: int):
         """Sets the brightness. Must be between 0 and 100 inclusive."""
@@ -82,9 +82,8 @@ class CommandClient:
             raise CyncError("Brightness must be between 0 and 100 inclusive")
 
         associated_home = device_storage.get_home_by_id(self._user.user_id, controllable.parent_home_id)
-        hub_device = await self._fetch_hub_device(associated_home)
-
-        await self._tcp_manager.set_brightness(hub_device, controllable.mesh_reference_id, brightness)
+        await self._send_via_all_hubs(
+            associated_home, lambda hub: self._tcp_manager.set_brightness(hub, controllable.mesh_reference_id, brightness))
 
     async def set_color_temp(self, controllable: CyncControllable, color_temp: int):
         """
@@ -95,9 +94,8 @@ class CommandClient:
             raise CyncError("Color temperature must be between 1 and 100 inclusive.")
 
         associated_home = device_storage.get_home_by_id(self._user.user_id, controllable.parent_home_id)
-        hub_device = await self._fetch_hub_device(associated_home)
-
-        await self._tcp_manager.set_color_temp(hub_device, controllable.mesh_reference_id, color_temp)
+        await self._send_via_all_hubs(
+            associated_home, lambda hub: self._tcp_manager.set_color_temp(hub, controllable.mesh_reference_id, color_temp))
 
     async def set_rgb(self, controllable: CyncControllable, rgb: tuple[int, int, int]):
         """Sets the RGB color. Each color must be between 0 and 255 inclusive."""
@@ -105,9 +103,8 @@ class CommandClient:
             raise CyncError("Each RGB value must be between 0 and 255 inclusive")
 
         associated_home = device_storage.get_home_by_id(self._user.user_id, controllable.parent_home_id)
-        hub_device = await self._fetch_hub_device(associated_home)
-
-        await self._tcp_manager.set_rgb(hub_device, controllable.mesh_reference_id, rgb)
+        await self._send_via_all_hubs(
+            associated_home, lambda hub: self._tcp_manager.set_rgb(hub, controllable.mesh_reference_id, rgb))
 
     async def set_combo(self, controllable: CyncControllable, is_on: bool, brightness: int, color_temp: int | None = None, rgb: tuple[int, int, int] | None = None):
         if brightness < 0 or brightness > 100:
@@ -120,9 +117,8 @@ class CommandClient:
             raise CyncError("Each RGB value must be between 0 and 255 inclusive")
 
         associated_home = device_storage.get_home_by_id(self._user.user_id, controllable.parent_home_id)
-        hub_device = await self._fetch_hub_device(associated_home)
-
-        await self._tcp_manager.set_combo(hub_device, controllable.mesh_reference_id, is_on, brightness, color_temp, rgb)
+        await self._send_via_all_hubs(
+            associated_home, lambda hub: self._tcp_manager.set_combo(hub, controllable.mesh_reference_id, is_on, brightness, color_temp, rgb))
 
     async def shut_down(self):
         await self._tcp_manager.shut_down()
@@ -134,6 +130,49 @@ class CommandClient:
                 await callback(updated_data)
             else:
                 callback(updated_data)
+
+    async def _send_via_all_hubs(self, home: CyncHome, send: Callable[[CyncDevice], Awaitable[None]]) -> None:
+        """
+        Send one mesh command through every connected hub in a home, best-effort.
+
+        A mesh command sets an absolute state, so sending it through each hub is safe and adds the
+        redundancy a single hub cannot: a hub reaches only the part of the Bluetooth mesh within its
+        range, so a command sent through one hub may silently never arrive. Every hub is attempted
+        even if an earlier one fails, and the error is raised only when no hub accepted the command,
+        so one unreachable hub does not block the others.
+
+        A send returning only means the command reached that hub's transport, not that a device
+        acted, and all hubs share one TCP connection, so a transport-level failure can affect the
+        whole set. Partial delivery is not reported back: confirm a change from the device state in
+        the following status page, not from this call returning.
+        """
+        hubs = await self._fetch_hub_devices(home)
+        errors: list[Exception] = []
+        delivered = 0
+        for hub in hubs:
+            try:
+                await send(hub)
+                delivered += 1
+            except Exception as error:  # best-effort: a failed hub must not stop the others
+                errors.append(error)
+                self._LOGGER.warning("Command to hub %s failed: %s", hub.name, error)
+        if delivered == 0 and errors:
+            raise errors[0]
+
+    async def _fetch_hub_devices(self, home: CyncHome) -> list[CyncDevice]:
+        """
+        Every Wi-Fi connected hub in a home, for sending a command.
+        A hub only reaches the part of the Bluetooth mesh within its range, and the first connected hub is not
+        necessarily near the target device, so a command sent through one hub can silently never arrive. Mesh
+        commands set an absolute state, so sending one through several hubs is safe.
+        """
+        first = await self._fetch_hub_device(home)
+        hubs = [device for device in home.get_flattened_device_list()
+                if CyncCapability.CAN_ACT_AS_WIFI_PROXY in device.capabilities and device.wifi_connected]
+        if first not in hubs:
+            hubs.insert(0, first)
+        self._LOGGER.debug("Sending command via hubs: %s", [hub.name for hub in hubs])
+        return hubs
 
     async def _fetch_hub_device(self, home: CyncHome) -> CyncDevice:
         """
