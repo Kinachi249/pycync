@@ -5,6 +5,7 @@ from pycync import CyncHome, CyncDevice, CyncRoom
 from pycync.devices import device_storage
 from pycync.devices.device_types import DeviceType
 from pycync.tcp.command_client import CommandClient
+from pycync.exceptions import CyncError
 from pycync.user import User
 
 # A user of its own: device_storage is module-global, and other test files expect TEST_USER_ID to start empty.
@@ -57,4 +58,29 @@ async def test_brightness_is_sent_through_every_connected_hub(client, devices):
     await client.set_brightness(bulb, 40)
 
     hubs = [call.args[0] for call in client._tcp_manager.set_brightness.await_args_list]
+    assert hubs == [plug_1, plug_2]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_hub_does_not_stop_the_others(client, devices):
+    plug_1, plug_2, plug_offline, bulb = devices
+    # The first hub is unreachable; the command must still go out through the second.
+    client._tcp_manager.set_power_state.side_effect = [CyncError("hub 1 unreachable"), None]
+
+    await client.set_power_state(bulb, True)  # no error: another hub accepted it
+
+    hubs = [call.args[0] for call in client._tcp_manager.set_power_state.await_args_list]
+    assert hubs == [plug_1, plug_2]
+
+
+@pytest.mark.asyncio
+async def test_error_is_raised_only_when_no_hub_accepts(client, devices):
+    plug_1, plug_2, plug_offline, bulb = devices
+    client._tcp_manager.set_power_state.side_effect = CyncError("all hubs down")
+
+    with pytest.raises(CyncError):
+        await client.set_power_state(bulb, True)
+
+    # Every hub was attempted before the error surfaced.
+    hubs = [call.args[0] for call in client._tcp_manager.set_power_state.await_args_list]
     assert hubs == [plug_1, plug_2]
