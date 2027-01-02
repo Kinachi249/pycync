@@ -10,7 +10,7 @@ from aiohttp import ClientSession, ClientResponseError
 
 from .const import GE_CORP_ID, REST_API_BASE_URL
 from .user import User
-from .exceptions import BadRequestError, TwoFactorRequiredError, AuthFailedError, CyncError
+from .exceptions import BadRequestError, TwoFactorRequiredError, AuthFailedError, CyncError, RefreshFailedError
 
 
 class Auth:
@@ -88,8 +88,14 @@ class Auth:
 
     async def async_refresh_user_token(self):
         """
-        Refresh the user's session token. If the token has already expired, a new login will be required.
-        (Likely also requiring a new two factor code to be provided.)
+        Refresh the user's session token.
+
+        Raises AuthFailedError only when the server definitively rejects the
+        refresh (HTTP 400/401/403, such as an expired or invalid refresh token),
+        which means a full re-login is required. Transient problems (network
+        errors, timeouts or server 5xx responses) raise RefreshFailedError, so
+        the caller can keep using the still-valid token and retry later instead
+        of being forced into a re-authentication.
         """
         refresh_request = {'refresh_token': self._user.refresh_token}
 
@@ -98,15 +104,24 @@ class Auth:
 
             resp = await self.session.request(method="POST", url=f'{REST_API_BASE_URL}/v2/user/token/refresh',
                                               data=body)
-            if resp.status != 200:
-                raise AuthFailedError('Refresh token failed')
-
-            auth_response = await resp.json()
-
-            self._user.set_new_access_token(auth_response["access_token"], auth_response["refresh_token"],
-                                            auth_response["expire_in"])
+        except TimeoutError as ex:
+            raise RefreshFailedError(f"Timeout refreshing user token: {ex}") from ex
         except Exception as ex:
-            raise AuthFailedError(ex)
+            raise RefreshFailedError(f"Network error refreshing user token: {ex}") from ex
+
+        async with resp:
+            if resp.status in (400, 401, 403):
+                raise AuthFailedError(f"Refresh token rejected with status {resp.status}")
+
+            if resp.status != 200:
+                raise RefreshFailedError(f"Refresh token failed with status {resp.status}")
+
+            try:
+                auth_response = await resp.json()
+                self._user.set_new_access_token(auth_response["access_token"], auth_response["refresh_token"],
+                                                auth_response["expire_in"])
+            except (KeyError, ValueError, ClientResponseError) as ex:
+                raise RefreshFailedError(f"Invalid refresh response: {ex}") from ex
 
     async def _send_user_request(
             self,

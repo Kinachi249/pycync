@@ -7,6 +7,11 @@ class TwoFactorRequiredError(CyncError):
 class AuthFailedError(CyncError):
     """Auth failed."""
 
+class RefreshFailedError(CyncError):
+    """Token refresh failed for a transient reason (network error, timeout
+    or server 5xx). The current token may still be valid, so the caller can
+    retry later instead of forcing a full re-authentication."""
+
 class NoHubConnectedError(CyncError):
     """No hub device is connected to Wi-Fi."""
 
